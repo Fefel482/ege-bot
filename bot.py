@@ -1,5 +1,7 @@
 import json
 import logging
+import os
+import random
 from datetime import datetime, time as dt_time, timedelta
 from pathlib import Path
 import pytz
@@ -11,27 +13,37 @@ from telegram.constants import ParseMode
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 # ======== НАСТРОЙКИ ========
-TOKEN = "9233404057:AAFM2ZORNPICqtRkLGOyGgJNQ9J7326gEp4"
+TOKEN = "9112537786:AAFKl_s5Q7bwa1tzF3DdJs42gH30AZ_Am08" 
 TZ = pytz.timezone("Europe/Moscow")
 DATA_FILE = Path("subscribers.json")
+STATS_FILE = Path("stats.json")
+DATES_FILE = Path("dates.json")
 REMIND_BEFORE_MIN = 5
 
+MOTIVATIONS = [
+    "Ты не устал, ты просто делаешь шаг к своей цели. Продолжай!",
+    "ЕГЭ — это просто тест. Ты сильнее, чем эти задания.",
+    "История и общество сами себя не выучат. Погнали!",
+    "Тот, кто сегодня пашет, завтра отдыхает с чистой совестью.",
+    "Сложно в учебе — легко в бою. Вперед!",
+    "Не бойся делать медленно, бойся стоять на месте."
+]
+
 SCHEDULE = {
-    0: [("16:00", "📚 Домашние задания"), ("17:15", "📖 Обществознание"), ("19:15", "📜 История"), ("20:30", "🔁 Разбор ошибок")],
-    1: [("16:00", "🏫 Занятия в школе"), ("18:00", "📚 Домашние задания"), ("19:30", "📖 Обществознание"), ("20:45", "🔁 Лёгкое повторение")],
-    2: [("16:00", "🏫 Занятия в школе"), ("18:00", "📚 Домашние задания"), ("19:30", "📜 История"), ("20:45", "🔁 Лёгкое повторение")],
-    3: [("16:00", "🏫 Занятия в школе"), ("18:00", "📚 Домашние задания"), ("19:30", "📖 Обществознание"), ("20:45", "🔁 Лёгкое повторение")],
-    4: [("16:00", "📚 Домашние задания"), ("17:15", "📜 История"), ("19:15", "📖 Обществознание"), ("20:30", "🔁 Разбор ошибок")],
-    5: [("10:00", "📚 Домашние задания"), ("11:15", "📖 Обществознание"), ("13:30", "📜 История"), ("15:30", "📐 Математика/русский"), ("16:30", "📝 Пробник")],
-    6: [("10:00", "📚 Домашние задания"), ("11:00", "📖 Общество/История"), ("13:30", "🔁 Повторение"), ("15:30", "📐 Математика/русский")],
+    0: [("07:20", "☀️ Подъём, зарядка, завтрак"), ("15:40", "📚 Домашнее задание"), ("17:30", "📖 Подготовка к ЕГЭ"), ("22:45", "🌙 Подготовка ко сну")],
+    1: [("07:20", "☀️ Подъём, завтрак, сборы"), ("16:00", "🏫 Занятия в школе"), ("18:00", "📚 Домашнее задание"), ("20:00", "📖 Подготовка к ЕГЭ"), ("22:45", "🌙 Подготовка ко сну")],
+    2: [("07:20", "☀️ Подъём, завтрак, сборы"), ("16:00", "🏫 Занятия в школе"), ("18:00", "📚 Домашнее задание"), ("20:00", "📖 Подготовка к ЕГЭ"), ("22:45", "🌙 Подготовка ко сну")],
+    3: [("07:20", "☀️ Подъём, завтрак, сборы"), ("16:00", "🏫 Занятия в школе"), ("18:00", "📚 Домашнее задание"), ("20:00", "📖 Подготовка к ЕГЭ"), ("22:45", "🌙 Подготовка ко сну")],
+    4: [("07:20", "☀️ Подъём, завтрак, сборы"), ("15:40", "📚 Домашнее задание"), ("17:30", "📖 Подготовка к ЕГЭ"), ("22:45", "🌙 Подготовка ко сну")],
+    5: [("09:30", "☀️ Подъём, завтрак"), ("12:00", "📖 Подготовка к ЕГЭ"), ("23:00", "🌙 Отбой")],
+    6: [("09:30", "☀️ Подъём, завтрак"), ("10:30", "📖 Подготовка к ЕГЭ"), ("11:15", "📝 Планирование недели"), ("22:30", "🌙 Подготовка ко сну")],
 }
 DAY_NAMES = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
 
-# ======== ВЕБ-СЕРВЕР (чтобы Render не засыпал) ========
+# ======== ВЕБ-СЕРВЕР ========
 app = Flask('')
 @app.route('/')
 def home(): return "Бот работает!"
-import os
 def run(): 
     port = int(os.environ.get('PORT', 8080))
     app.run(host='0.0.0.0', port=port)
@@ -39,32 +51,72 @@ def keep_alive():
     t = Thread(target=run)
     t.start()
 
-# ======== ЛОГИКА БОТА ========
+# ======== БАЗЫ ДАННЫХ ========
 def load_subscribers() -> set[int]:
-    if DATA_FILE.exists():
-        return set(json.loads(DATA_FILE.read_text()))
+    if DATA_FILE.exists(): return set(json.loads(DATA_FILE.read_text()))
     return set()
 
 def save_subscribers(subs: set[int]) -> None:
     DATA_FILE.write_text(json.dumps(sorted(subs)))
 
+def load_stats() -> dict:
+    if STATS_FILE.exists(): return json.loads(STATS_FILE.read_text())
+    return {}
+
+def save_stats(stats: dict) -> None:
+    STATS_FILE.write_text(json.dumps(stats, ensure_ascii=False))
+
+def load_dates() -> dict:
+    if DATES_FILE.exists(): return json.loads(DATES_FILE.read_text())
+    return {}
+
+def save_dates(dates: dict) -> None:
+    DATES_FILE.write_text(json.dumps(dates, ensure_ascii=False))
+
+# ======== ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ========
 def format_day(weekday: int) -> str:
     lines = [f"*{DAY_NAMES[weekday]}*\n"]
     for t, text in SCHEDULE[weekday]:
         lines.append(f"`{t}` — {text}")
     return "\n".join(lines)
 
+def get_rank(total: int) -> str:
+    if total >= 31: return "👑 Мастер ЕГЭ"
+    if total >= 16: return "🧠 Знаток"
+    if total >= 6: return "🚀 Ученик"
+    return "🌱 Новичок"
+
+# ======== КОМАНДЫ ========
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     subs = load_subscribers()
     subs.add(update.effective_chat.id)
     save_subscribers(subs)
-    await update.message.reply_text("Привет! Я буду напоминать про учёбу.\n\nКоманды:\n/today — на сегодня\n/tomorrow — на завтра\n/week — вся неделя\n/stop — выключить напоминания")
+    await update.message.reply_text("Привет! Твой личный ассистент на связи.\n\n"
+                                    "🕒 Время: /time\n"
+                                    "📅 Расписание: /today, /tomorrow, /week\n"
+                                    "🏆 Прогресс: /done, /stats\n"
+                                    "🗓 Даты: /add_date, /dates, /del_date\n"
+                                    "🍅 Учеба: /pomodoro, /motivate\n"
+                                    "/stop — выключить напоминания")
 
 async def stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
     subs = load_subscribers()
     subs.discard(update.effective_chat.id)
     save_subscribers(subs)
     await update.message.reply_text("Напоминания выключены. Вернуться: /start")
+
+# НОВАЯ КОМАНДА ВРЕМЕНИ
+async def current_time(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    now = datetime.now(TZ)
+    day_name = DAY_NAMES[now.weekday()]
+    time_str = now.strftime("%H:%M:%S")
+    date_str = now.strftime("%d.%m.%Y")
+    await update.message.reply_text(
+        f"🕒 **Точное время (МСК):**\n"
+        f"📅 {date_str} ({day_name})\n"
+        f"⏰ {time_str}", 
+        parse_mode=ParseMode.MARKDOWN
+    )
 
 async def today(update: Update, context: ContextTypes.DEFAULT_TYPE):
     wd = datetime.now(TZ).weekday()
@@ -77,6 +129,149 @@ async def tomorrow(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def week(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = "\n\n".join(format_day(i) for i in range(7))
     await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
+
+async def done(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = str(update.effective_chat.id)
+    stats = load_stats()
+    today_str = datetime.now(TZ).date().isoformat()
+    yesterday_str = (datetime.now(TZ).date() - timedelta(days=1)).isoformat()
+
+    if chat_id not in stats:
+        stats[chat_id] = {"total": 0, "streak": 0, "last_done": ""}
+
+    user_stats = stats[chat_id]
+
+    if user_stats["last_done"] == today_str:
+        await update.message.reply_text("Ты уже отмечал этот день! Отдыхай, завтра продолжим 😉")
+        return
+
+    if user_stats["last_done"] == yesterday_str:
+        user_stats["streak"] += 1
+    else:
+        user_stats["streak"] = 1
+
+    user_stats["total"] += 1
+    user_stats["last_done"] = today_str
+    save_stats(stats)
+
+    rank = get_rank(user_stats["total"])
+    msg = (f"🎉 **День засчитан!**\n\n"
+           f"🔥 Твоя серия: {user_stats['streak']} дн.\n"
+           f"🏆 Всего выполнено: {user_stats['total']} дн.\n"
+           f"Твой ранг: {rank}")
+    await update.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
+
+async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = str(update.effective_chat.id)
+    stats = load_stats()
+    if chat_id not in stats or stats[chat_id]["total"] == 0:
+        await update.message.reply_text("Ты пока не отмечал выполненные дни. Напиши /done, когда пройдешь день по плану!")
+        return
+
+    user_stats = stats[chat_id]
+    rank = get_rank(user_stats["total"])
+    
+    msg = (f"📊 **Твоя статистика:**\n\n"
+           f"🔥 Текущая серия: {user_stats['streak']} дн.\n"
+           f"🏆 Всего выполнено: {user_stats['total']} дн.\n"
+           f"Звание: {rank}")
+    await update.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
+
+async def add_date(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args or len(context.args) < 2:
+        await update.message.reply_text("⚠️ Напиши так: `/add_date 2024-12-15 Пробник по русскому`", parse_mode=ParseMode.MARKDOWN)
+        return
+    
+    date_str = context.args[0]
+    event_text = " ".join(context.args[1:])
+    
+    try:
+        datetime.strptime(date_str, "%Y-%m-%d")
+    except ValueError:
+        await update.message.reply_text("⚠️ Неверный формат даты! Нужно: ГГГГ-ММ-ДД (например, 2024-12-15).")
+        return
+
+    chat_id = str(update.effective_chat.id)
+    all_dates = load_dates()
+    
+    if chat_id not in all_dates:
+        all_dates[chat_id] = {}
+    
+    all_dates[chat_id][date_str] = event_text
+    save_dates(all_dates)
+    
+    await update.message.reply_text(f"✅ Дата сохранена:\n📅 {date_str} — {event_text}")
+
+async def list_dates(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = str(update.effective_chat.id)
+    all_dates = load_dates()
+    
+    if chat_id not in all_dates or not all_dates[chat_id]:
+        await update.message.reply_text("У тебя пока нет сохраненных дат. Добавь через /add_date!")
+        return
+
+    today = datetime.now(TZ).date()
+    lines = ["🗓 **Твои важные даты:**\n"]
+    
+    sorted_dates = sorted(all_dates[chat_id].items())
+    
+    for date_str, event_text in sorted_dates:
+        event_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+        days_left = (event_date - today).days
+        
+        if days_left > 0:
+            lines.append(f"📅 `{date_str}` — {event_text} (через {days_left} дн.)")
+        elif days_left == 0:
+            lines.append(f"🔥 `{date_str}` — {event_text} (**СЕГОДНЯ!**)")
+        else:
+            lines.append(f"✅ `{date_str}` — {event_text} (прошло)")
+            
+    await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+
+async def del_date(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text("⚠️ Напиши так: `/del_date 2024-12-15`", parse_mode=ParseMode.MARKDOWN)
+        return
+        
+    date_str = context.args[0]
+    chat_id = str(update.effective_chat.id)
+    all_dates = load_dates()
+    
+    if chat_id in all_dates and date_str in all_dates[chat_id]:
+        del all_dates[chat_id][date_str]
+        save_dates(all_dates)
+        await update.message.reply_text(f"🗑 Дата {date_str} удалена.")
+    else:
+        await update.message.reply_text("Я не нашел такую дату в твоем списке.")
+
+async def check_today_dates(context: ContextTypes.DEFAULT_TYPE):
+    today_str = datetime.now(TZ).date().isoformat()
+    all_dates = load_dates()
+    
+    for chat_id, user_dates in all_dates.items():
+        if today_str in user_dates:
+            event_text = user_dates[today_str]
+            try:
+                await context.bot.send_message(
+                    chat_id=chat_id, 
+                    text=f"🔔 **Напоминание на сегодня!**\n📅 `{today_str}` — {event_text}", 
+                    parse_mode=ParseMode.MARKDOWN
+                )
+            except Exception as e:
+                logging.warning(f"Не отправлено {chat_id}: {e}")
+
+async def motivate(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    phrase = random.choice(MOTIVATIONS)
+    await update.message.reply_text(f"💪 {phrase}")
+
+async def pomodoro_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    await update.message.reply_text("🍅 **Помидор запущен!**\nУчись 25 минут, не отвлекаясь на телефон. Я напишу, когда можно будет отдохнуть.", parse_mode=ParseMode.MARKDOWN)
+    context.job_queue.run_once(pomodoro_end, when=1500, chat_id=chat_id, name=f"pomodoro_{chat_id}")
+
+async def pomodoro_end(context: ContextTypes.DEFAULT_TYPE):
+    job = context.job
+    await context.bot.send_message(job.chat_id, text="⏰ **25 минут вышли!**\nСделай перерыв на 5 минут: отойди от стола, попей воды, разомнись. Потом можно запустить еще один помидор командой /pomodoro.")
 
 async def send_reminder(context: ContextTypes.DEFAULT_TYPE):
     time_str, task = context.job.data
@@ -99,16 +294,32 @@ def schedule_jobs(application: Application):
                 data=(time_str, task),
                 name=f"{weekday}_{time_str}",
             )
+            
+    application.job_queue.run_daily(
+        check_today_dates,
+        time=dt_time(8, 0, tzinfo=TZ),
+        name="daily_dates_check"
+    )
 
 def main():
     logging.basicConfig(format="%(asctime)s [%(levelname)s] %(message)s", level=logging.INFO)
-    keep_alive() # Запускаем веб-сервер
+    keep_alive()
     application = Application.builder().token(TOKEN).build()
+    
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("stop", stop))
+    application.add_handler(CommandHandler("time", current_time)) # Подключили новую команду
     application.add_handler(CommandHandler("today", today))
     application.add_handler(CommandHandler("tomorrow", tomorrow))
     application.add_handler(CommandHandler("week", week))
+    application.add_handler(CommandHandler("done", done))
+    application.add_handler(CommandHandler("stats", stats_cmd))
+    application.add_handler(CommandHandler("add_date", add_date))
+    application.add_handler(CommandHandler("dates", list_dates))
+    application.add_handler(CommandHandler("del_date", del_date))
+    application.add_handler(CommandHandler("motivate", motivate))
+    application.add_handler(CommandHandler("pomodoro", pomodoro_start))
+    
     schedule_jobs(application)
     logging.info("Бот запущен")
     application.run_polling()
